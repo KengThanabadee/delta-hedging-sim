@@ -18,20 +18,27 @@ def delta_hedge_pnl(paths, all_deltas, premium, r, T, t, fee_rate, K, option_typ
         raise ValueError(f"paths and all_deltas must have the same shape, got {paths.shape} and {all_deltas.shape}")
     if fee_rate < 0:
         raise ValueError(f"fee_rate must be >= 0, got {fee_rate}")
-    delta_diff = all_deltas[:, 1:] - all_deltas[:, :-1]
-    # prepend initial position change (from 0 to delta_0)
-    initial_diff = all_deltas[:, 0:1] # shape (m, 1)
-    delta_diff = np.hstack([initial_diff, delta_diff]) # shape (m, n)
-    cash_changes = -delta_diff * paths
-    cost = fee_rate * np.abs(delta_diff) * paths
-    cash_changes -= cost
-    time_remaining = T - t
-    total_cash = premium * np.exp(r * T) + (cash_changes * np.exp(r * time_remaining)).sum(axis=1)
+    if option_type.lower() not in ("call", "put"):
+        raise ValueError(f"option_type must be 'call' or 'put', got '{option_type}'")
 
-    if option_type.lower() not in ("call", "put"):           
-      raise ValueError(f"option_type must be 'call' or 'put', got '{option_type}'")
-    payoff = np.maximum(paths[:, -1] - K, 0) if option_type.lower() == "call" else np.maximum(K - paths[:, -1], 0)
+    # Cash-settled: the hedge is rebalanced at t_0, ..., t_{n-2} only.
+    # At expiry (last column) there is nothing left to hedge, so the shares held
+    # since t_{n-2} are sold once and the option payoff is paid in cash.
+    holdings = all_deltas[:, :-1]                                  # shape (m, n-1)
+    trade_prices = paths[:, :-1]
+    delta_diff = np.diff(holdings, axis=1, prepend=0.0)            # first trade goes from 0 to delta_0
+    cash_changes = -delta_diff * trade_prices
+    cash_changes -= fee_rate * np.abs(delta_diff) * trade_prices
+    growth = np.exp(r * (T - np.asarray(t)[:-1]))                  # carry each cash flow to T
+    total_cash = premium * np.exp(r * T) + (cash_changes * growth).sum(axis=1)
 
-    fee_last = fee_rate * np.abs(all_deltas[:, -1]) * paths[:, -1]
-    final_PnL = total_cash + all_deltas[:, -1] * paths[:, -1] - fee_last - payoff
+    S_T = paths[:, -1]
+    if option_type.lower() == "call":
+        payoff = np.maximum(S_T - K, 0)
+    else:
+        payoff = np.maximum(K - S_T, 0)
+
+    final_holding = holdings[:, -1]
+    liquidation = final_holding * S_T - fee_rate * np.abs(final_holding) * S_T
+    final_PnL = total_cash + liquidation - payoff
     return final_PnL

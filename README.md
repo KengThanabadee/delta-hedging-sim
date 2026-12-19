@@ -1,31 +1,56 @@
 # delta-hedging-sim
 
-Small Monte Carlo simulation code for trying out discrete delta hedging on a European option. It runs offline only. It does not connect to any exchange, trade, or place orders, and it is not an automated trading bot.
+A Monte Carlo study of discrete delta hedging. It sells a European call, delta-hedges it with Black-Scholes deltas on a discrete grid, and measures the terminal hedging P&L. It replicates known discrete-hedging results in a setting where the true price process is known, then breaks the model's assumptions one at a time: transaction costs, a wrong volatility, and price jumps.
 
-> **Current stage:** Monte Carlo simulation under GBM.
+It runs offline only. It does not connect to any exchange, trade, or place orders.
+
+## Results
+
+![Hedging error and tail loss vs rebalancing frequency](figures/hedging_vs_rebalancing.png)
+
+Short 1-year call, $S_0 = 100$, $K = 110$, $r = 3\%$, $\sigma = 20\%$, 10,000 paths, the same random paths on every grid (common random numbers). Numbers are from `simulation.ipynb`.
+
+| Rebalancing steps per year | 12 | 252 | 2520 |
+| --- | --- | --- | --- |
+| SD of P&L, correct model, no fees | 2.038 | 0.462 | 0.148 |
+| SD of P&L, hedger σ = 0.18, no fees | 2.080 | 0.593 | 0.401 |
+| SD of P&L, jumps, no fees | 3.305 | 3.010 | 3.006 |
+| CVaR 95%, correct model, no fees | 4.996 | 1.083 | 0.345 |
+| CVaR 95%, correct model, 10 bp fees | 5.278 | 1.982 | 3.187 |
+
+What the numbers show:
+
+1. **Correct model, no fees: the error shrinks like $1/\sqrt{\text{steps}}$.** The fitted log-log slope is −0.491 (theory: −0.5). The second-order gamma term, $\tfrac12 \Gamma S^2(\sigma^2\Delta t - (\Delta S/S)^2)$ summed over steps, has a correlation with the P&L that rises from 0.952 at 12 steps to 0.997 at 2,520, so the remaining error is almost entirely gamma (curvature) error.
+2. **Fees create an optimal rebalancing frequency.** With a 10 bp fee, CVaR 95% is lowest at 252 steps a year (1.98, bootstrap 95% CI 1.93 to 2.02) and rises again with more trading, to 3.19 at 2,520 steps. Without fees it keeps falling, to 0.35.
+3. **A wrong volatility puts a floor under the error.** When the hedger uses σ = 0.18 or 0.22 on the same paths, the SD stops following $1/\sqrt{\text{steps}}$. Between 1,260 and 2,520 steps it falls only from 0.43 to 0.40 (σ = 0.18) and from 0.39 to 0.36 (σ = 0.22), against 0.205 to 0.148 with the correct σ. More frequent hedging cannot remove an error that comes from the model rather than from the grid.
+4. **Jumps dominate the tail.** With Merton jumps and the same total variance, the SD stays near 3.0 from 126 to 2,520 steps, and CVaR 95% stays between about 8.4 and 8.9 without fees. A delta hedge cannot react to a jump, so rebalancing more often does not help. This is the short-gamma "small steady gains, occasional large loss" profile.
+
+## Method and assumptions
+
+- The position is a short European call, priced and hedged with Black-Scholes. The premium is received at $t = 0$.
+- The hedge is rebalanced at every grid point except expiry. The option is cash-settled: at expiry the shares held since the last rebalance are sold once, and the payoff is paid in cash.
+- Transaction costs are a proportional fee on the traded notional of every hedge trade and of the final sale.
+- Cash accrues at the constant risk-free rate `r`. P&L is measured at expiry.
+- Prices follow GBM with a real-world drift `mu = 5%`, or Merton jump-diffusion in the jump scenario.
+- **Common random numbers:** paths are simulated once on 2,520 steps (10 per trading day) and each coarser grid takes every $k$-th point. Each grid is still an exact sample of the process, and differences between grids are not caused by fresh random draws.
+- **Wrong volatility:** the hedger uses σ = 0.18 or 0.22 for both the premium and the deltas, while paths have σ = 0.20.
+- **Jumps:** on average 1 jump a year, log-jump size $N(-0.10, 0.10^2)$, diffusion volatility $\sqrt{0.04 - 0.02} \approx 0.141$. Total return variance matches σ = 0.20, and the hedger uses σ = 0.20, so the scenario changes the shape of the risk, not its size. The jump parameters are illustrative, not calibrated to any market.
+- VaR and CVaR are computed on the terminal P&L across paths and reported as positive losses. CVaR intervals are 95% percentile bootstrap intervals (300 resamples). The "CVaR-adjusted premium" in the notebook is the Black-Scholes premium plus CVaR discounted to $t = 0$.
+- Seeds are fixed so the figure is reproducible.
+- The gamma-hedging section of the notebook is an older experiment. Its own notes list its limitations, including a look-ahead gamma threshold. Treat it as exploratory.
 
 ## What is in the repo
 
 | Path | Purpose |
 | --- | --- |
 | `hedging/pricing.py` | `GreeksEngine`: Black-Scholes price, delta, gamma, vega for a European call or put |
-| `hedging/simulator.py` | `PriceSimulator`: GBM path generator |
+| `hedging/simulator.py` | `PriceSimulator`: GBM path generator, with optional Merton jumps |
 | `hedging/hedger.py` | `delta_hedge_pnl` (vectorised hedging P&L with fees) and `HedgingBot` (a small cash/position ledger; not used by the notebooks or `delta_hedge_pnl`) |
 | `hedging/risk.py` | `var_cvar`: VaR and CVaR of a P&L array |
-| `simulation.ipynb` | Monte Carlo delta-hedging experiments, plus an earlier gamma-hedging experiment |
+| `hedging/experiment.py` | Helpers for the frequency study: grid subsampling, chunked P&L, gamma-term approximation, bootstrap CVaR |
+| `simulation.ipynb` | All experiments and the figure |
+| `figures/` | Saved figure used in this README |
 | `tests/` | Unit tests for the `hedging` package |
-
-## Method and assumptions
-
-- The hedged position is a short European call or put, valued with Black-Scholes.
-- The hedge is rebalanced at every time step of the supplied grid, not continuously.
-- Transaction costs are a proportional fee on the traded notional of each hedge trade, including the final liquidation.
-- Cash accrues at the constant risk-free rate `r`.
-- Prices follow GBM with a real-world drift `mu`. GBM has no jumps and no volatility clustering, so tail results here are optimistic compared with real markets.
-- The hedger uses the true, constant simulation volatility `sigma` to compute deltas and the premium. Volatility misspecification is not modelled.
-- VaR and CVaR are computed on the distribution of terminal hedging P&L across paths. The "CVaR-adjusted premium" is the Black-Scholes premium plus CVaR.
-- The rebalancing-frequency study varies the number of hedge points over a fixed one-year horizon (189 to 441 points) and plots CVaR 95%.
-- The gamma-hedging section is an older experiment. Its own notes list its limitations, including a look-ahead gamma threshold. Treat it as exploratory.
 
 ## Run the project
 
@@ -41,16 +66,15 @@ Run the test suite:
 python -m pytest
 ```
 
-Start Jupyter:
+Re-run the notebook from a fresh kernel (about 30 seconds) and regenerate the figure:
 
 ```bash
-jupyter notebook
+jupyter nbconvert --to notebook --execute --inplace simulation.ipynb
 ```
-
-From Jupyter, open `simulation.ipynb`.
 
 ## Limitations
 
-- Offline only: no live data feed, order execution, position management, or risk limits.
+- Simulation only: no market data, no implied volatility surface, no live trading.
 - Single underlying, constant risk-free rate, no dividends or funding rates, and no bid/ask spread or market impact beyond the proportional fee.
-- Black-Scholes assumptions (constant volatility, lognormal prices) hold by construction in the simulation, so results say nothing about model misspecification.
+- Volatility is constant within each scenario. Stochastic volatility and volatility clustering are not modelled.
+- The jump scenario uses one illustrative parameter set. Its tail numbers depend on that choice.

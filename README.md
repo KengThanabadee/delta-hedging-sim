@@ -1,6 +1,6 @@
 # delta-hedging-sim
 
-A Monte Carlo study of discrete delta hedging. It sells a European call, delta-hedges it with Black-Scholes deltas on a discrete grid, and measures the terminal hedging P&L. It replicates known discrete-hedging results in a setting where the true price process is known, then breaks the model's assumptions one at a time: transaction costs, a wrong volatility, and price jumps.
+A Monte Carlo study of discrete delta hedging. It sells a European call, delta-hedges it with Black-Scholes deltas on a discrete grid, and measures the terminal hedging P&L. Because the true price process is known, each result can be checked against theory. It then breaks the model's assumptions one at a time: transaction costs, a wrong volatility, and price jumps.
 
 It runs offline only. It does not connect to any exchange, trade, or place orders.
 

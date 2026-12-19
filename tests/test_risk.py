@@ -15,3 +15,7 @@ def test_var_cvar_empty_array():
 def test_var_cvar_invalid_confidence():
     with pytest.raises(ValueError):
         var_cvar(np.array([-1, 0, 1]), confidence=1.5)
+
+def test_var_cvar_accepts_list():
+    var, cvar = var_cvar([-3, -2, -1, 0, 1], confidence=0.95)
+    assert np.isclose(var, 2.8) and np.isclose(cvar, 3.0)

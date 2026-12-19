@@ -1,17 +1,6 @@
 import pytest
 import numpy as np
-from hedging import delta_hedge_pnl, HedgingBot
-
-def test_hedgingbot_basic():
-    bot = HedgingBot(cash=1000)
-    bot.hedge(delta_t=0.5, S=100)
-    assert bot.position == 0.5
-    assert bot.cash == 1000 - 0.5 * 100
-
-def test_hedgingbot_portfolio_value():
-    bot = HedgingBot(cash=500)
-    bot.hedge(delta_t=1.0, S=100)
-    assert bot.portfolio_values(S=110) == 1.0 * 110 + 400
+from hedging import delta_hedge_pnl
 
 def test_delta_hedge_pnl_shape_mismatch():
     paths = np.ones((3, 10))
@@ -65,3 +54,30 @@ def test_expiry_fee_charged_once_on_shares_held():
     no_fee = delta_hedge_pnl(paths, deltas, 5.0, 0.0, 1.0, t, 0.0, K=110)
     expected_fees = fee * (0.5 * 100 + abs(0.4395 - 0.5) * 110 + 0.4395 * 120)
     assert np.isclose(no_fee - with_fee, expected_fees).all()
+
+
+def test_expiry_fee_and_interest_with_positive_rate():
+    # Same hand-built path, r > 0: each trade's cash is carried to T at exp(r (T - t_i)).
+    paths = np.array([[100.0, 110.0, 120.0]])
+    deltas = np.array([[0.5, 0.4395, 1.0]])
+    t = np.array([0.0, 0.5, 1.0])
+    r, fee, premium, K = 0.04, 0.001, 5.0, 110
+    trades = [(0.5, 100.0, 0.0), (0.4395 - 0.5, 110.0, 0.5)]
+    cash = premium * np.exp(r)
+    for dq, price, ti in trades:
+        cash += (-dq * price - fee * abs(dq) * price) * np.exp(r * (1.0 - ti))
+    expected = cash + 0.4395 * 120 * (1 - fee) - max(120 - K, 0)
+    got = delta_hedge_pnl(paths, deltas, premium, r, 1.0, t, fee, K)
+    assert np.isclose(got[0], expected)
+
+
+def test_call_and_put_hedges_satisfy_parity():
+    # Fee-free short call minus short put = short forward, which a static hedge replicates exactly.
+    from hedging import PriceSimulator, GreeksEngine
+    T, n, K, r, sigma = 1.0, 30, 100, 0.04, 0.25
+    paths = PriceSimulator(100, 0.07, sigma, T, n, 300, "GBM").simulate(seed=5)
+    t = np.linspace(0, T, n)
+    call, put = GreeksEngine("call", K, r), GreeksEngine("put", K, r)
+    pnl_c = delta_hedge_pnl(paths, call.compute_all_deltas(paths, sigma, T, t), call.price(100, sigma, T, 0), r, T, t, 0.0, K, "call")
+    pnl_p = delta_hedge_pnl(paths, put.compute_all_deltas(paths, sigma, T, t), put.price(100, sigma, T, 0), r, T, t, 0.0, K, "put")
+    np.testing.assert_allclose(pnl_c, pnl_p, atol=1e-10)

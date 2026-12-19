@@ -1,18 +1,5 @@
 import numpy as np
 
-class HedgingBot:
-    def __init__(self, cash):
-        self.cash = cash
-        self.position = 0
-
-    def hedge(self, delta_t, S):
-        delta_need_to_adjust = delta_t - self.position
-        self.cash += -delta_need_to_adjust * S
-        self.position = delta_t
-
-    def portfolio_values(self, S):
-        return self.position * S + self.cash
-    
 def delta_hedge_pnl(paths, all_deltas, premium, r, T, t, fee_rate, K, option_type="call"):
     if paths.shape != all_deltas.shape:
         raise ValueError(f"paths and all_deltas must have the same shape, got {paths.shape} and {all_deltas.shape}")

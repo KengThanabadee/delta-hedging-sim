@@ -19,7 +19,13 @@ class PriceSimulator:
         if jump_intensity < 0 or jump_std < 0:
             raise ValueError("jump_intensity and jump_std must be >= 0")
         if n < 2:
-            raise ValueError(f"n must be greater than 0, got {n}")
+            raise ValueError(f"n must be at least 2 (t = 0 and t = T), got {n}")
+        if m < 1:
+            raise ValueError(f"m must be at least 1, got {m}")
+        if model not in ("GBM", "Merton"):
+            raise ValueError(f"model must be 'GBM' or 'Merton', got {model!r}")
+        if model == "GBM" and jump_intensity > 0:
+            raise ValueError("model 'GBM' takes no jumps; use model='Merton' with jump_intensity > 0")
         
         self.S0 = S0
         self.mu = mu

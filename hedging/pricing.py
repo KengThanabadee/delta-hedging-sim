@@ -1,6 +1,18 @@
 import numpy as np
 from scipy.stats import norm
 
+def _drop_expiry(sigma):
+    """Align a volatility input with the pre-expiry grid columns.
+
+    A scalar is returned unchanged; a 1D array over time or a 2D (paths, time)
+    array loses its last (expiry) column.
+    """
+    sigma = np.asarray(sigma, dtype=float)
+    if sigma.ndim == 0:
+        return float(sigma)
+    return sigma[..., :-1]
+
+
 class GreeksEngine:
     def __init__(self, option_type, K, r):
         if option_type.lower() not in ("call", "put"):
@@ -22,8 +34,7 @@ class GreeksEngine:
         return d1, d2
 
     def compute_all_deltas(self, S, sigma, T, t):
-        if isinstance(sigma, np.ndarray):
-            sigma = sigma[:-1]
+        sigma = _drop_expiry(sigma)
         d1, _ = self._compute_d1_d2(S[:, :-1], sigma, T, t[:-1])  # exclude last step because it's at expiry so delta at expiry will be computed separately
         if self.option_type == "call" :
             deltas = norm.cdf(d1)
@@ -37,8 +48,7 @@ class GreeksEngine:
             return np.hstack([deltas, delta_last])
         
     def compute_all_gammas(self, S, sigma, T, t):
-        if isinstance(sigma, np.ndarray):
-            sigma = sigma[:-1]
+        sigma = _drop_expiry(sigma)
         d1, _ = self._compute_d1_d2(S[:, :-1], sigma, T, t[:-1])
         tau = np.maximum(T - t[:-1], 1e-12)
         gammas = norm.pdf(d1) / (S[:, :-1] * sigma * np.sqrt(tau))
@@ -77,8 +87,7 @@ class GreeksEngine:
         return vega
         
     def compute_all_prices(self, S, sigma, T, t):
-        if isinstance(sigma, np.ndarray):
-            sigma = sigma[:-1]
+        sigma = _drop_expiry(sigma)
         d1, d2 = self._compute_d1_d2(S[:, :-1], sigma, T, t[:-1])  # exclude last step because it's at expiry so price at expiry will be computed separately
         N_d1 = norm.cdf(d1)
         N_d2 = norm.cdf(d2)

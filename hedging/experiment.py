@@ -1,4 +1,5 @@
 import numpy as np
+from math import factorial
 
 from hedging.hedger import delta_hedge_pnl
 from hedging.pricing import GreeksEngine
@@ -12,6 +13,8 @@ def subsample(fine_paths, steps):
     the same random draws as every other grid.
     """
     N = fine_paths.shape[1] - 1
+    if steps < 1:
+        raise ValueError(f"steps must be a positive integer, got {steps}")
     if N % steps:
         raise ValueError(f"steps={steps} must divide the fine grid's {N} steps")
     return fine_paths[:, :: N // steps]
@@ -52,7 +55,7 @@ def gamma_term(paths, T, K, r, sigma_model, option_type="call"):
     return (0.5 * gam * S**2 * (sigma_model**2 * dt - ret**2) * growth).sum(axis=1)
 
 
-def bootstrap_cvar(pnl, confidence=0.95, n_boot=300, seed=0):
+def bootstrap_cvar(pnl, confidence=0.95, n_boot=1_000, seed=0):
     """Point CVaR and a 95% percentile bootstrap interval."""
     from hedging.risk import var_cvar
     rng = np.random.default_rng(seed)
@@ -62,3 +65,38 @@ def bootstrap_cvar(pnl, confidence=0.95, n_boot=300, seed=0):
         boots[b] = var_cvar(pnl[rng.integers(0, pnl.size, pnl.size)], confidence)[1]
     lo, hi = np.percentile(boots, [2.5, 97.5])
     return point, lo, hi
+
+
+def paired_bootstrap_cvar_diff(pnl_a, pnl_b, confidence=0.95, n_boot=2_000, seed=0):
+    """CVaR(b) - CVaR(a) with a 95% interval, resampling path indices jointly.
+
+    Use this when a and b come from the same paths (common random numbers):
+    resampling the pairs keeps their correlation, which separate intervals ignore.
+    """
+    from hedging.risk import var_cvar
+    rng = np.random.default_rng(seed)
+    point = var_cvar(pnl_b, confidence)[1] - var_cvar(pnl_a, confidence)[1]
+    diffs = np.empty(n_boot)
+    for b in range(n_boot):
+        idx = rng.integers(0, pnl_a.size, pnl_a.size)
+        diffs[b] = var_cvar(pnl_b[idx], confidence)[1] - var_cvar(pnl_a[idx], confidence)[1]
+    lo, hi = np.percentile(diffs, [2.5, 97.5])
+    return point, lo, hi
+
+
+def merton_call_price(S0, K, r, T, sigma_diffusion, jump_intensity, jump_mean, jump_std, n_terms=60):
+    """Merton (1976) price of a European call under lognormal jumps.
+
+    A Poisson-weighted sum of Black-Scholes prices: given n jumps by T, the log
+    price is normal with variance sigma^2 T + n jump_std^2 and an adjusted rate.
+    """
+    from hedging.pricing import GreeksEngine
+    k = np.exp(jump_mean + 0.5 * jump_std**2) - 1
+    lam_q = jump_intensity * (1 + k)
+    price = 0.0
+    for n in range(n_terms):
+        weight = np.exp(-lam_q * T) * (lam_q * T) ** n / factorial(n)
+        sigma_n = np.sqrt(sigma_diffusion**2 + n * jump_std**2 / T)
+        r_n = r - jump_intensity * k + n * np.log(1 + k) / T
+        price += weight * GreeksEngine("call", K, r_n).price(S0, sigma_n, T, 0)
+    return price

@@ -1,15 +1,16 @@
+import pytest
 import numpy as np
 from hedging import PriceSimulator
 
 def test_simulate_shape():
-    sim = PriceSimulator(S0=100, mu=0.1, sigma=0.2, T=1, n=10, m=3, model=None)
+    sim = PriceSimulator(S0=100, mu=0.1, sigma=0.2, T=1, n=10, m=3, model="GBM")
     S = sim.simulate(seed=42)
     assert S.shape == (3, 10)
 
 def test_seed_reproducibility():
-    sim1 = PriceSimulator(S0=100, mu=0.1, sigma=0.2, T=1, n=10, m=3, model=None)
+    sim1 = PriceSimulator(S0=100, mu=0.1, sigma=0.2, T=1, n=10, m=3, model="GBM")
     S1 = sim1.simulate(seed=42)
-    sim2 = PriceSimulator(S0=100, mu=0.1, sigma=0.2, T=1, n=10, m=3, model=None)
+    sim2 = PriceSimulator(S0=100, mu=0.1, sigma=0.2, T=1, n=10, m=3, model="GBM")
     S2 = sim2.simulate(seed=42)
     assert np.array_equal(S1, S2)
 
@@ -40,3 +41,10 @@ def test_jumps_fatten_left_tail():
     r_jmp = np.diff(np.log(jmp), axis=1).ravel()
     kurt = lambda x: ((x - x.mean())**4).mean() / x.var()**2
     assert kurt(r_jmp) > kurt(r_gbm) + 1
+
+
+def test_rejects_unknown_model_and_jumps_under_gbm():
+    with pytest.raises(ValueError):
+        PriceSimulator(100, 0.05, 0.2, 1, 10, 3, "Heston")
+    with pytest.raises(ValueError):
+        PriceSimulator(100, 0.05, 0.2, 1, 10, 3, "GBM", jump_intensity=1.0)
